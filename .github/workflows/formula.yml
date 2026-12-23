@@ -1,0 +1,52 @@
+# Tests the formula on each change. Each day, it also looks for a new vestty release and updates the formula.
+name: Formula
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: formula-${{ github.ref }}
+jobs:
+  test:
+    strategy:
+      matrix:
+        runner: [macos-latest, ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Get the newest release
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: scripts/update.sh
+      - name: Install and test
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          if [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"; fi
+          if ! command -v brew; then
+            NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          fi
+          brew tap-new --no-git local/test
+          cp Formula/vestty.rb "$(brew --repository local/test)/Formula/"
+          brew install local/test/vestty
+          brew test local/test/vestty
+
+  update:
+    needs: test
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          scripts/update.sh
+          git diff --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -am "Update vestty to $(sed -n 's|.*/download/v\(.*\)/.*|\1|p' Formula/vestty.rb | head -1)"
+          git push
